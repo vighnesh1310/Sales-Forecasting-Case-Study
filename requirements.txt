@@ -1,0 +1,13 @@
+pandas
+openpyxl
+statsmodels
+prophet
+xgboost
+scikit-learn
+joblib
+fastapi
+uvicorn
+nbformat
+matplotlib
+seaborn
+ipywidgets

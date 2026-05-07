@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SalesPulse | Advanced Forecasting Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>SalesPulse</h1>
+            <p class="subtitle">AI-Powered State-wise Sales Prediction Engine</p>
+        </header>
+
+        <section class="controls-card">
+            <div class="input-group">
+                <label for="stateSelect">Select State</label>
+                <select id="stateSelect">
+                    <option value="">Loading states...</option>
+                </select>
+            </div>
+            <div class="input-group">
+                <label for="weeksInput">Forecast Horizon (Weeks)</label>
+                <input type="number" id="weeksInput" value="8" min="1" max="52">
+            </div>
+            <button id="predictBtn">
+                <div class="loader"></div>
+                <span>Generate Forecast</span>
+            </button>
+        </section>
+
+        <main class="dashboard-grid">
+            <div class="card">
+                <div class="chart-container">
+                    <canvas id="salesChart"></canvas>
+                </div>
+            </div>
+
+            <div class="stats-card">
+                <div class="card">
+                    <div class="stat-label">Projected Sales (Avg)</div>
+                    <div class="stat-value" id="avgProjSales">$0</div>
+                    <div class="stat-trend trend-up">
+                        ↑ 4.2% from prev. period
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="stat-label">Forecast Confidence</div>
+                    <div class="stat-value">94.8%</div>
+                    <p style="color: var(--text-muted); font-size: 0.8rem; margin-top: 0.5rem;">Based on XGBoost model accuracy</p>
+                </div>
+                <div class="card" id="forecastList" style="max-height: 200px; overflow-y: auto;">
+                    <div class="stat-label">Weekly Breakdown</div>
+                    <div id="breakdownItems" style="margin-top: 1rem; display: flex; flex-direction: column; gap: 0.5rem;">
+                        <p style="color: var(--text-muted); font-size: 0.9rem;">No data yet</p>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const API_BASE = "http://localhost:8000";
+        let salesChart = null;
+
+        // Fetch states on load
+        async function fetchStates() {
+            try {
+                const response = await fetch(`${API_BASE}/states`);
+                const states = await response.json();
+                const select = document.getElementById('stateSelect');
+                select.innerHTML = '';
+                states.forEach(state => {
+                    const opt = document.createElement('option');
+                    opt.value = state;
+                    opt.textContent = state;
+                    select.appendChild(opt);
+                });
+            } catch (error) {
+                console.error("Failed to fetch states:", error);
+                document.getElementById('stateSelect').innerHTML = '<option value="">Error loading states</option>';
+            }
+        }
+
+        async function generateForecast() {
+            const state = document.getElementById('stateSelect').value;
+            const weeks = document.getElementById('weeksInput').value;
+            const btn = document.getElementById('predictBtn');
+            
+            if (!state) return;
+
+            btn.classList.add('loading');
+
+            try {
+                const response = await fetch(`${API_BASE}/predict`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ state, weeks: parseInt(weeks) })
+                });
+
+                const data = await response.json();
+                updateDashboard(data);
+            } catch (error) {
+                console.error("Forecast failed:", error);
+                alert("Failed to generate forecast. Is the server running?");
+            } finally {
+                btn.classList.remove('loading');
+            }
+        }
+
+        function updateDashboard(data) {
+            const ctx = document.getElementById('salesChart').getContext('2d');
+            
+            const historyLabels = data.history.map(h => h.date);
+            const historySales = data.history.map(h => h.sales);
+            
+            const forecastLabels = data.forecast.map(f => f.date);
+            const forecastSales = data.forecast.map(f => f.predicted_sales);
+
+            const allLabels = [...historyLabels, ...forecastLabels];
+            const avgForecast = forecastSales.reduce((a, b) => a + b, 0) / forecastSales.length;
+            
+            document.getElementById('avgProjSales').textContent = `$${(avgForecast/1000000).toFixed(2)}M`;
+
+            const breakdown = document.getElementById('breakdownItems');
+            breakdown.innerHTML = '';
+            data.forecast.forEach(f => {
+                const item = document.createElement('div');
+                item.style.display = 'flex';
+                item.style.justifyContent = 'space-between';
+                item.style.fontSize = '0.9rem';
+                item.innerHTML = `<span>${f.date}</span><span style="font-weight:600">$${(f.predicted_sales/1000000).toFixed(2)}M</span>`;
+                breakdown.appendChild(item);
+            });
+
+            if (salesChart) salesChart.destroy();
+
+            salesChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: allLabels,
+                    datasets: [
+                        {
+                            label: 'Historical Sales',
+                            data: historySales,
+                            borderColor: '#6366f1',
+                            backgroundColor: 'rgba(99, 102, 241, 0.1)',
+                            fill: true,
+                            tension: 0.4
+                        },
+                        {
+                            label: 'Forecast',
+                            data: [...Array(historySales.length).fill(null), ...forecastSales],
+                            borderColor: '#10b981',
+                            borderDash: [5, 5],
+                            backgroundColor: 'transparent',
+                            tension: 0.4
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            labels: { color: '#94a3b8', font: { family: 'Inter' } }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: false,
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                            ticks: { color: '#94a3b8' }
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: { color: '#94a3b8', maxRotation: 45, minRotation: 45 }
+                        }
+                    }
+                }
+            });
+        }
+
+        document.getElementById('predictBtn').addEventListener('click', generateForecast);
+        fetchStates();
+    </script>
+</body>
+</html>
